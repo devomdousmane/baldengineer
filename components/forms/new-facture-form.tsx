@@ -9,11 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { DocumentPreviewFrame } from "@/components/modules/document-preview-frame";
 import { QuickAddClientDialog } from "@/components/modules/quick-add-client-dialog";
-import { createInvoiceAction } from "@/lib/actions/invoices";
+import { createInvoiceAction, updateInvoiceAction } from "@/lib/actions/invoices";
 import { defaultVatRate } from "@/lib/vat";
 import { calcTotals } from "@/lib/totals";
 import { Plus, Trash2, Eye, EyeOff, ArrowLeft, UserPlus } from "lucide-react";
-import type { Client, Market, Profile } from "@/types/database";
+import type { Client, Market, Profile, Invoice, InvoiceLine } from "@/types/database";
 
 interface LineItem {
   id: number;
@@ -39,9 +39,17 @@ interface Props {
   vatRateDefault: number;
   paymentTermsDays: number;
   profile?: Profile | null;
+  /** Facture existante (brouillon) à modifier — absente en création. */
+  invoice?: Invoice & { lines?: InvoiceLine[] };
 }
 
-export function NewFactureForm({ clients: initialClients, defaultMarket, vatRateDefault, paymentTermsDays, profile }: Props) {
+/* Délai de paiement d'une facture existante, déduit de ses dates. */
+function daysBetween(from: string, to: string): number {
+  return Math.max(0, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000));
+}
+
+export function NewFactureForm({ clients: initialClients, defaultMarket, vatRateDefault, paymentTermsDays, profile, invoice }: Props) {
+  const isEdit = !!invoice;
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -49,16 +57,24 @@ export function NewFactureForm({ clients: initialClients, defaultMarket, vatRate
   const [clients, setClients] = useState<Client[]>(initialClients);
   const [addingClient, setAddingClient] = useState(false);
 
-  const [market, setMarket] = useState<Market>(defaultMarket);
-  const [clientId, setClientId] = useState("");
-  const [title, setTitle] = useState("");
-  const [date, setDate] = useState(today);
-  const [termsDays, setTermsDays] = useState(paymentTermsDays);
-  const [notes, setNotes] = useState("");
-  const [terms, setTerms] = useState("");
-  const [lines, setLines] = useState<LineItem[]>([
-    { id: lineIdCounter++, description: "", quantity: 1, unit: "j", unit_price: 0, vat_rate: defaultVatRate(defaultMarket, vatRateDefault), discount_pct: 0 },
-  ]);
+  const [market, setMarket] = useState<Market>(invoice?.market ?? defaultMarket);
+  const [clientId, setClientId] = useState(invoice?.client_id ?? "");
+  const [title, setTitle] = useState(invoice?.title ?? "");
+  const [date, setDate] = useState(invoice?.date ?? today);
+  const [termsDays, setTermsDays] = useState(invoice ? daysBetween(invoice.date, invoice.due_date) : paymentTermsDays);
+  const [notes, setNotes] = useState(invoice?.notes ?? "");
+  const [terms, setTerms] = useState(invoice?.terms ?? "");
+  const [lines, setLines] = useState<LineItem[]>(() =>
+    invoice?.lines?.length
+      ? [...invoice.lines]
+          .sort((a, b) => a.position - b.position)
+          .map((l) => ({
+            id: lineIdCounter++, description: l.description, quantity: Number(l.quantity), unit: l.unit ?? "",
+            unit_price: Number(l.unit_price), vat_rate: Number(l.vat_rate), discount_pct: Number(l.discount_pct),
+          }))
+      : [{ id: lineIdCounter++, description: "", quantity: 1, unit: "j", unit_price: 0, vat_rate: defaultVatRate(invoice?.market ?? defaultMarket, vatRateDefault), discount_pct: 0 }]
+  );
+  const backHref = isEdit ? `/factures/${invoice!.id}` : "/factures";
 
   const filteredClients = clients.filter((c) => c.market === market);
   const currency = market === "france" ? "EUR" : "GNF";
@@ -99,17 +115,24 @@ export function NewFactureForm({ clients: initialClients, defaultMarket, vatRate
     setError(null);
     startTransition(async () => {
       try {
-        await createInvoiceAction({
-          client_id: clientId, market, title, date, payment_terms_days: termsDays,
+        const payload = {
+          client_id: clientId, title, date, payment_terms_days: termsDays,
           notes: notes || undefined, terms: terms || undefined,
           lines: lines.map((l, i) => ({
             position: i + 1, description: l.description, quantity: l.quantity,
             unit: l.unit, unit_price: l.unit_price, vat_rate: l.vat_rate, discount_pct: l.discount_pct,
           })),
-        });
-        router.push("/factures");
+        };
+        if (isEdit) {
+          await updateInvoiceAction(invoice!.id, payload);
+          router.push(`/factures/${invoice!.id}`);
+          router.refresh();
+        } else {
+          await createInvoiceAction({ ...payload, market });
+          router.push("/factures");
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Erreur lors de la création");
+        setError(err instanceof Error ? err.message : isEdit ? "Erreur lors de l'enregistrement" : "Erreur lors de la création");
       }
     });
   };
@@ -123,13 +146,13 @@ export function NewFactureForm({ clients: initialClients, defaultMarket, vatRate
       >
         <div className="flex items-center gap-3 min-w-0">
           <Link
-            href="/factures"
+            href={backHref}
             className="flex items-center gap-1.5 text-sm text-[var(--color-text-2)] hover:text-[var(--color-text)] transition-colors duration-[var(--dur-fast)]"
           >
             <ArrowLeft className="w-4 h-4" /> Factures
           </Link>
           <span className="text-[var(--color-text-3)]">/</span>
-          <span className="text-sm font-semibold text-[var(--color-text)] truncate">Nouvelle facture</span>
+          <span className="text-sm font-semibold text-[var(--color-text)] truncate">{isEdit ? `Modifier ${invoice!.number}` : "Nouvelle facture"}</span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <Button
@@ -143,7 +166,7 @@ export function NewFactureForm({ clients: initialClients, defaultMarket, vatRate
             {showPreview ? "Masquer l'aperçu" : "Afficher l'aperçu"}
           </Button>
           <Button type="submit" form="new-facture-form" size="sm" loading={isPending}>
-            Créer la facture
+            {isEdit ? "Enregistrer" : "Créer la facture"}
           </Button>
         </div>
       </div>
@@ -170,6 +193,7 @@ export function NewFactureForm({ clients: initialClients, defaultMarket, vatRate
                   setLines((prev) => prev.map((l) => ({ ...l, vat_rate: defaultVatRate(newMarket, vatRateDefault) })));
                 }}
                 required
+                disabled={isEdit}
               >
                 <option value="france">🇫🇷 France</option>
                 <option value="guinee">🇬🇳 Guinée</option>
@@ -303,8 +327,8 @@ export function NewFactureForm({ clients: initialClients, defaultMarket, vatRate
         </AnimatePresence>
 
         <motion.div {...card(3)} className="flex gap-3 pb-6 xl:hidden">
-          <Button type="submit" loading={isPending} className="flex-1">Créer la facture</Button>
-          <Button type="button" variant="secondary" onClick={() => router.push("/factures")}>Annuler</Button>
+          <Button type="submit" loading={isPending} className="flex-1">{isEdit ? "Enregistrer" : "Créer la facture"}</Button>
+          <Button type="button" variant="secondary" onClick={() => router.push(backHref)}>Annuler</Button>
         </motion.div>
         </form>
 
@@ -324,7 +348,7 @@ export function NewFactureForm({ clients: initialClients, defaultMarket, vatRate
               <DocumentPreviewFrame
                 type="facture"
                 document={{
-                  number: "—",
+                  number: invoice?.number ?? "—",
                   title,
                   date,
                   dateLabel: "Date de facturation",

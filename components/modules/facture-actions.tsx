@@ -6,8 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { EmailDialog } from "@/components/modules/email-dialog";
-import { markInvoicePaidAction, updateInvoiceStatusAction, submitFacturXAction } from "@/lib/actions/invoices";
-import { Send, CheckCircle, XCircle, Euro, Mail, Bell, AlertTriangle } from "lucide-react";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { isInvoiceEditable, isInvoiceDeletable } from "@/lib/invoice-status";
+import { markInvoicePaidAction, updateInvoiceStatusAction, submitFacturXAction, deleteInvoiceAction } from "@/lib/actions/invoices";
+import { Send, CheckCircle, XCircle, Euro, Mail, Bell, AlertTriangle, Pencil, Trash2 } from "lucide-react";
 import type { Invoice, PaymentMethod } from "@/types/database";
 
 interface FactureActionsProps {
@@ -24,6 +26,20 @@ export function FactureActions({ invoice, canPay, remaining }: FactureActionsPro
   const [payAmount, setPayAmount] = useState(String(Math.round(remaining * 100) / 100));
   const [payMethod, setPayMethod] = useState<PaymentMethod>("virement");
   const [showRelanceMenu, setShowRelanceMenu] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const remove = () => {
+    setError(null);
+    startTransition(async () => {
+      try {
+        await deleteInvoiceAction(invoice.id);
+        router.push("/factures");
+      } catch (e) {
+        setConfirmDelete(false);
+        setError(e instanceof Error ? e.message : "Erreur");
+      }
+    });
+  };
 
   type DialogType = "facture_envoyee" | "relance_paiement" | "paiement_recu";
   const [emailDialog, setEmailDialog] = useState<{ type: DialogType; level?: 1 | 2 | 3 } | null>(null);
@@ -59,6 +75,23 @@ export function FactureActions({ invoice, canPay, remaining }: FactureActionsPro
       {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}
 
       <div className="flex items-center gap-2 flex-wrap justify-end">
+
+        {/* Edit (draft without payment only) */}
+        {isInvoiceEditable(invoice) && (
+          <Button size="sm" variant="outline" iconLeft={<Pencil className="w-3.5 h-3.5" />}
+            onClick={() => router.push(`/factures/${invoice.id}/edit`)}>
+            Modifier
+          </Button>
+        )}
+
+        {/* Delete (draft without payment only) */}
+        {isInvoiceDeletable(invoice) && (
+          <Button size="sm" variant="ghost" iconLeft={<Trash2 className="w-3.5 h-3.5" />}
+            onClick={() => setConfirmDelete(true)}
+            className="text-[var(--color-danger)] hover:bg-[var(--color-danger-dim)]">
+            Supprimer
+          </Button>
+        )}
 
         {/* Mark sent (no email) */}
         {s === "draft" && (
@@ -168,6 +201,17 @@ export function FactureActions({ invoice, canPay, remaining }: FactureActionsPro
           </form>
         </Card>
       )}
+
+      <ConfirmModal
+        open={confirmDelete}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={remove}
+        title="Supprimer cette facture ?"
+        description={`La facture brouillon ${invoice.number} et ses lignes seront définitivement supprimées.`}
+        confirmLabel="Supprimer"
+        variant="danger"
+        loading={isPending}
+      />
 
       {/* ── Email dialogs ── */}
       {emailDialog?.type === "facture_envoyee" && (

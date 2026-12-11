@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { DataTable, type Column } from "@/components/ui/data-table";
@@ -8,8 +8,11 @@ import { ViewToggle, type ViewMode } from "@/components/ui/view-toggle";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { deleteInvoiceAction } from "@/lib/actions/invoices";
+import { isInvoiceEditable, isInvoiceDeletable } from "@/lib/invoice-status";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
-import { Receipt, Calendar, AlertTriangle } from "lucide-react";
+import { Receipt, Calendar, AlertTriangle, Pencil, Trash2 } from "lucide-react";
 import type { Invoice, InvoiceStatus } from "@/types/database";
 
 const statusConfig: Record<InvoiceStatus, { label: string; variant: "default" | "info" | "success" | "danger" | "warning" | "outline" }> = {
@@ -74,7 +77,9 @@ function makeColumns(fmt: (n: number) => string): Column<Invoice>[] {
   ];
 }
 
-function FactureGrid({ invoices, fmt, onRowClick }: { invoices: Invoice[]; fmt: (n: number) => string; onRowClick: (inv: Invoice) => void }) {
+type ViewProps = { invoices: Invoice[]; fmt: (n: number) => string; onRowClick: (inv: Invoice) => void; actions: (inv: Invoice) => ReactNode };
+
+function FactureGrid({ invoices, fmt, onRowClick, actions }: ViewProps) {
   if (invoices.length === 0) return <EmptyState message="Aucune facture" />;
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -114,7 +119,10 @@ function FactureGrid({ invoices, fmt, onRowClick }: { invoices: Invoice[]; fmt: 
                 <Calendar className="w-3 h-3" />
                 <span>Éch. {new Date(inv.due_date).toLocaleDateString("fr-FR")}</span>
               </div>
-              <span className="font-semibold text-sm tabular-nums text-[var(--color-text)]">{fmt(inv.total_ttc)}</span>
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-sm tabular-nums text-[var(--color-text)]">{fmt(inv.total_ttc)}</span>
+                {actions(inv)}
+              </div>
             </div>
           </motion.div>
         );
@@ -123,7 +131,7 @@ function FactureGrid({ invoices, fmt, onRowClick }: { invoices: Invoice[]; fmt: 
   );
 }
 
-function FactureList({ invoices, fmt, onRowClick }: { invoices: Invoice[]; fmt: (n: number) => string; onRowClick: (inv: Invoice) => void }) {
+function FactureList({ invoices, fmt, onRowClick, actions }: ViewProps) {
   if (invoices.length === 0) return <EmptyState message="Aucune facture" />;
   return (
     <div className="space-y-1.5">
@@ -150,6 +158,7 @@ function FactureList({ invoices, fmt, onRowClick }: { invoices: Invoice[]; fmt: 
               )}
             </div>
             <Badge variant={cfg.variant}>{cfg.label}</Badge>
+            <div className="w-16 flex justify-end shrink-0">{actions(inv)}</div>
           </motion.div>
         );
       })}
@@ -162,6 +171,50 @@ export function FacturesTable({ invoices, currency }: { invoices: Invoice[]; cur
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const router = useRouter();
+  const [toDelete, setToDelete] = useState<Invoice | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const confirmDelete = () => {
+    if (!toDelete) return;
+    setDeleteError(null);
+    startTransition(async () => {
+      try {
+        await deleteInvoiceAction(toDelete.id);
+        setToDelete(null);
+        router.refresh();
+      } catch (e) {
+        setDeleteError(e instanceof Error ? e.message : "Erreur lors de la suppression");
+      }
+    });
+  };
+
+  const iconBtn = "w-7 h-7 rounded-[var(--radius-md)] flex items-center justify-center text-[var(--color-text-3)] transition-colors cursor-pointer";
+  const rowActions = (inv: Invoice) => (
+    <div className="inline-flex items-center gap-1">
+      {isInvoiceEditable(inv) && (
+        <button
+          onClick={(e) => { e.stopPropagation(); router.push(`/factures/${inv.id}/edit`); }}
+          aria-label={`Modifier la facture ${inv.number}`}
+          title="Modifier"
+          className={`${iconBtn} hover:text-[var(--color-accent)] hover:bg-[var(--color-accent-dim)]`}
+        >
+          <Pencil className="w-3.5 h-3.5" />
+        </button>
+      )}
+      {isInvoiceDeletable(inv) && (
+        <button
+          onClick={(e) => { e.stopPropagation(); setDeleteError(null); setToDelete(inv); }}
+          aria-label={`Supprimer la facture ${inv.number}`}
+          title="Supprimer"
+          className={`${iconBtn} hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-dim)]`}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
+
   const fmt = (n: number) =>
     new Intl.NumberFormat("fr-FR", { style: "currency", currency, maximumFractionDigits: 2 }).format(n);
 
@@ -201,12 +254,26 @@ export function FacturesTable({ invoices, currency }: { invoices: Invoice[]; cur
               columns={makeColumns(fmt)}
               emptyMessage="Aucune facture"
               onRowClick={(inv) => router.push(`/factures/${inv.id}`)}
+              actions={rowActions}
             />
           )}
-          {view === "grid" && <FactureGrid invoices={filtered} fmt={fmt} onRowClick={(inv) => router.push(`/factures/${inv.id}`)} />}
-          {view === "list" && <FactureList invoices={filtered} fmt={fmt} onRowClick={(inv) => router.push(`/factures/${inv.id}`)} />}
+          {view === "grid" && <FactureGrid invoices={filtered} fmt={fmt} onRowClick={(inv) => router.push(`/factures/${inv.id}`)} actions={rowActions} />}
+          {view === "list" && <FactureList invoices={filtered} fmt={fmt} onRowClick={(inv) => router.push(`/factures/${inv.id}`)} actions={rowActions} />}
         </motion.div>
       </AnimatePresence>
+
+      <ConfirmModal
+        open={!!toDelete}
+        onCancel={() => { setToDelete(null); setDeleteError(null); }}
+        onConfirm={confirmDelete}
+        title="Supprimer cette facture ?"
+        description={toDelete
+          ? deleteError ?? `La facture brouillon ${toDelete.number}${toDelete.title ? ` « ${toDelete.title} »` : ""} et ses lignes seront définitivement supprimées.`
+          : undefined}
+        confirmLabel="Supprimer"
+        variant="danger"
+        loading={isPending}
+      />
     </div>
   );
 }

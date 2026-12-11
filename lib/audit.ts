@@ -2,6 +2,8 @@ export type AuditAction =
   | "login"
   | "logout"
   | "invoice.created"
+  | "invoice.updated"
+  | "invoice.deleted"
   | "invoice.exported"
   | "quote.created"
   | "quote.updated"

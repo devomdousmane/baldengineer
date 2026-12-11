@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient as createSupabase } from "@/lib/supabase/server";
 import { auditLog } from "@/lib/audit";
 import { getWorkspaceUserId } from "@/lib/workspace";
+import { isInvoiceEditable, isInvoiceDeletable } from "@/lib/invoice-status";
 import type { Invoice, InvoiceLine, InvoiceStatus, Market, PaymentMethod } from "@/types/database";
 
 type LineInput = Pick<InvoiceLine,
@@ -155,6 +156,94 @@ export async function createInvoiceAction(payload: InvoiceInput): Promise<{ id: 
   auditLog({ action: "invoice.created", user_id: auth.user.id, resource_id: invoice.id, resource_type: "invoice" });
   revalidatePath("/factures");
   return { id: invoice.id };
+}
+
+/* Modification d'une facture — uniquement en brouillon, sans encaissement ni
+   transmission Factur-X (voir lib/invoice-status.ts). Numéro et marché conservés. */
+export async function updateInvoiceAction(
+  id: string,
+  payload: Omit<InvoiceInput, "market" | "quote_id">,
+): Promise<{ id: string }> {
+  const supabase = await createSupabase();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) throw new Error("Non authentifié");
+
+  const { data: existing, error: findErr } = await supabase
+    .from("invoices").select("id, status, paid_amount, facturx_status").eq("id", id).single();
+  if (findErr || !existing) throw new Error("Facture introuvable");
+  if (!isInvoiceEditable(existing)) {
+    throw new Error("Seules les factures en brouillon, sans paiement, peuvent être modifiées");
+  }
+
+  const totals = calcTotals(payload.lines);
+  const dateObj = new Date(payload.date);
+  dateObj.setDate(dateObj.getDate() + (payload.payment_terms_days ?? 30));
+  const due_date = dateObj.toISOString().slice(0, 10);
+
+  const { data: updated, error: uErr } = await supabase
+    .from("invoices")
+    .update({
+      client_id: payload.client_id,
+      title: payload.title,
+      date: payload.date,
+      due_date,
+      notes: payload.notes ?? null,
+      terms: payload.terms ?? null,
+      ...totals,
+    })
+    .eq("id", id)
+    .eq("status", "draft")
+    .select("id");
+  if (uErr) throw new Error(uErr.message);
+  if (!updated?.length) throw new Error("La modification n'a pas été enregistrée");
+
+  /* Remplacement complet des lignes. */
+  const { error: dErr } = await supabase.from("invoice_lines").delete().eq("invoice_id", id);
+  if (dErr) throw new Error(dErr.message);
+  if (payload.lines.length > 0) {
+    const { error: lErr } = await supabase.from("invoice_lines").insert(
+      payload.lines.map((l) => ({ ...l, invoice_id: id }))
+    );
+    if (lErr) throw new Error(lErr.message);
+  }
+
+  auditLog({ action: "invoice.updated", user_id: auth.user.id, resource_id: id, resource_type: "invoice" });
+  revalidatePath("/factures");
+  revalidatePath(`/factures/${id}`);
+  return { id };
+}
+
+/* Suppression d'une facture brouillon. Si elle provient d'un devis, le devis redevient
+   convertible. */
+export async function deleteInvoiceAction(id: string): Promise<void> {
+  const supabase = await createSupabase();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) throw new Error("Non authentifié");
+
+  const { data: existing, error: findErr } = await supabase
+    .from("invoices").select("id, status, paid_amount, facturx_status").eq("id", id).single();
+  if (findErr || !existing) throw new Error("Facture introuvable");
+  if (!isInvoiceDeletable(existing)) {
+    throw new Error("Une facture émise ne peut pas être supprimée — établissez un avoir");
+  }
+
+  /* quotes.converted_to_invoice_id référence invoices(id) sans ON DELETE CASCADE. */
+  const { error: unlinkErr } = await supabase
+    .from("quotes").update({ converted_to_invoice_id: null }).eq("converted_to_invoice_id", id);
+  if (unlinkErr) throw new Error(unlinkErr.message);
+
+  const { error: aErr } = await supabase.from("accounting_entries").delete().eq("invoice_id", id);
+  if (aErr) throw new Error(aErr.message);
+  const { error: lErr } = await supabase.from("invoice_lines").delete().eq("invoice_id", id);
+  if (lErr) throw new Error(lErr.message);
+
+  const { data: deleted, error: iErr } = await supabase.from("invoices").delete().eq("id", id).select("id");
+  if (iErr) throw new Error(iErr.message);
+  if (!deleted?.length) throw new Error("La suppression n'a pas été effectuée");
+
+  auditLog({ action: "invoice.deleted", user_id: auth.user.id, resource_id: id, resource_type: "invoice" });
+  revalidatePath("/factures");
+  revalidatePath("/devis");
 }
 
 export async function markInvoicePaidAction(
