@@ -150,6 +150,76 @@ export async function createQuoteAction(payload: QuoteInput): Promise<{ id: stri
   return { id: quote.id };
 }
 
+/* Modification d'un devis — réservée aux brouillons : un devis envoyé au client
+   ne doit plus changer sous ses yeux. Le numéro est conservé ; le marché aussi
+   (il porte la devise et la séquence de numérotation). */
+export async function updateQuoteAction(id: string, payload: Omit<QuoteInput, "market">): Promise<{ id: string }> {
+  const supabase = await createSupabase();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) throw new Error("Non authentifié");
+
+  const { data: existing, error: findErr } = await supabase
+    .from("quotes").select("id, status").eq("id", id).single();
+  if (findErr || !existing) throw new Error("Devis introuvable");
+  if (existing.status !== "draft") throw new Error("Seuls les devis en brouillon peuvent être modifiés");
+
+  const totals = calcTotals(payload.lines);
+  const { data: updated, error: uErr } = await supabase
+    .from("quotes")
+    .update({
+      client_id: payload.client_id,
+      title: payload.title,
+      date: payload.date,
+      valid_until: payload.valid_until,
+      notes: payload.notes ?? null,
+      terms: payload.terms ?? null,
+      ...totals,
+    })
+    .eq("id", id)
+    .eq("status", "draft")
+    .select("id");
+  if (uErr) throw new Error(uErr.message);
+  if (!updated?.length) throw new Error("La modification n'a pas été enregistrée");
+
+  /* Remplacement complet des lignes : plus simple et sûr qu'un diff ligne à ligne. */
+  const { error: dErr } = await supabase.from("quote_lines").delete().eq("quote_id", id);
+  if (dErr) throw new Error(dErr.message);
+  if (payload.lines.length > 0) {
+    const { error: lErr } = await supabase.from("quote_lines").insert(
+      payload.lines.map((l) => ({ ...l, quote_id: id }))
+    );
+    if (lErr) throw new Error(lErr.message);
+  }
+
+  auditLog({ action: "quote.updated", user_id: auth.user.id, resource_id: id, resource_type: "quote" });
+  revalidatePath("/devis");
+  revalidatePath(`/devis/${id}`);
+  return { id };
+}
+
+/* Suppression d'un devis et de ses lignes. Interdite une fois converti en facture
+   (la facture garde une trace de son devis d'origine). */
+export async function deleteQuoteAction(id: string): Promise<void> {
+  const supabase = await createSupabase();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) throw new Error("Non authentifié");
+
+  const { data: existing, error: findErr } = await supabase
+    .from("quotes").select("id, converted_to_invoice_id").eq("id", id).single();
+  if (findErr || !existing) throw new Error("Devis introuvable");
+  if (existing.converted_to_invoice_id) throw new Error("Ce devis a été converti en facture et ne peut pas être supprimé");
+
+  const { error: lErr } = await supabase.from("quote_lines").delete().eq("quote_id", id);
+  if (lErr) throw new Error(lErr.message);
+
+  const { data: deleted, error: qErr } = await supabase.from("quotes").delete().eq("id", id).select("id");
+  if (qErr) throw new Error(qErr.message);
+  if (!deleted?.length) throw new Error("La suppression n'a pas été effectuée");
+
+  auditLog({ action: "quote.deleted", user_id: auth.user.id, resource_id: id, resource_type: "quote" });
+  revalidatePath("/devis");
+}
+
 export async function updateQuoteStatusAction(id: string, status: QuoteStatus): Promise<void> {
   const supabase = await createSupabase();
   const { data: auth } = await supabase.auth.getUser();

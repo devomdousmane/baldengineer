@@ -4,6 +4,8 @@ export type AuditAction =
   | "invoice.created"
   | "invoice.exported"
   | "quote.created"
+  | "quote.updated"
+  | "quote.deleted"
   | "client.deleted"
   | "settings.updated"
   | "facturx.generated"

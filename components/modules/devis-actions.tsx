@@ -4,8 +4,9 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { EmailDialog } from "@/components/modules/email-dialog";
-import { updateQuoteStatusAction, convertQuoteToInvoiceAction } from "@/lib/actions/quotes";
-import { Send, CheckCircle, XCircle, Clock, FileText, Mail, RefreshCw } from "lucide-react";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { updateQuoteStatusAction, convertQuoteToInvoiceAction, deleteQuoteAction } from "@/lib/actions/quotes";
+import { Send, CheckCircle, XCircle, Clock, FileText, Mail, RefreshCw, Pencil, Trash2 } from "lucide-react";
 import type { Quote } from "@/types/database";
 
 interface DevisActionsProps {
@@ -20,6 +21,20 @@ export function DevisActions({ quote, canConvert }: DevisActionsProps) {
 
   type DialogType = "devis_envoye" | "devis_relance";
   const [emailDialog, setEmailDialog] = useState<DialogType | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const remove = () => {
+    setError(null);
+    startTransition(async () => {
+      try {
+        await deleteQuoteAction(quote.id);
+        router.push("/devis");
+      } catch (e) {
+        setConfirmDelete(false);
+        setError(e instanceof Error ? e.message : "Erreur");
+      }
+    });
+  };
 
   const act = (fn: () => Promise<void>) => {
     setError(null);
@@ -52,6 +67,14 @@ export function DevisActions({ quote, canConvert }: DevisActionsProps) {
       {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}
 
       <div className="flex items-center gap-2 flex-wrap">
+
+        {/* Edit (drafts only) */}
+        {s === "draft" && (
+          <Button size="sm" variant="outline" iconLeft={<Pencil className="w-3.5 h-3.5" />}
+            onClick={() => router.push(`/devis/${quote.id}/edit`)}>
+            Modifier
+          </Button>
+        )}
 
         {/* Send email (also marks as "sent") */}
         {(s === "draft" || s === "sent") && (
@@ -105,7 +128,26 @@ export function DevisActions({ quote, canConvert }: DevisActionsProps) {
             Convertir en facture
           </Button>
         )}
+        {/* Delete (unless converted to an invoice) */}
+        {!quote.converted_to_invoice_id && (
+          <Button size="sm" variant="ghost" iconLeft={<Trash2 className="w-3.5 h-3.5" />}
+            onClick={() => setConfirmDelete(true)}
+            className="text-[var(--color-danger)] hover:bg-[var(--color-danger-dim)]">
+            Supprimer
+          </Button>
+        )}
       </div>
+
+      <ConfirmModal
+        open={confirmDelete}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={remove}
+        title="Supprimer ce devis ?"
+        description={`Le devis ${quote.number} et ses lignes seront définitivement supprimés.`}
+        confirmLabel="Supprimer"
+        variant="danger"
+        loading={isPending}
+      />
 
       {/* ── Email dialogs ── */}
       {emailDialog === "devis_envoye" && (

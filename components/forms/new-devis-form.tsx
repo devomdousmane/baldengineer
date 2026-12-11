@@ -9,11 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { DocumentPreviewFrame } from "@/components/modules/document-preview-frame";
 import { QuickAddClientDialog } from "@/components/modules/quick-add-client-dialog";
-import { createQuoteAction } from "@/lib/actions/quotes";
+import { createQuoteAction, updateQuoteAction } from "@/lib/actions/quotes";
 import { defaultVatRate } from "@/lib/vat";
 import { calcTotals } from "@/lib/totals";
 import { Plus, Trash2, Eye, EyeOff, ArrowLeft, UserPlus } from "lucide-react";
-import type { Client, Market, Profile } from "@/types/database";
+import type { Client, Market, Profile, Quote, QuoteLine } from "@/types/database";
 
 interface LineItem {
   id: number;
@@ -39,9 +39,12 @@ interface Props {
   defaultMarket: Market;
   vatRateDefault: number;
   profile?: Profile | null;
+  /** Devis existant (brouillon) à modifier — absent en création. */
+  quote?: Quote & { lines?: QuoteLine[] };
 }
 
-export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDefault, profile }: Props) {
+export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDefault, profile, quote }: Props) {
+  const isEdit = !!quote;
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -49,16 +52,24 @@ export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDe
   const [clients, setClients] = useState<Client[]>(initialClients);
   const [addingClient, setAddingClient] = useState(false);
 
-  const [market, setMarket] = useState<Market>(defaultMarket);
-  const [clientId, setClientId] = useState("");
-  const [title, setTitle] = useState("");
-  const [date, setDate] = useState(today);
-  const [validUntil, setValidUntil] = useState(in30days);
-  const [notes, setNotes] = useState("");
-  const [terms, setTerms] = useState("");
-  const [lines, setLines] = useState<LineItem[]>([
-    { id: lineIdCounter++, description: "", quantity: 1, unit: "j", unit_price: 0, vat_rate: defaultVatRate(defaultMarket, vatRateDefault), discount_pct: 0 },
-  ]);
+  const [market, setMarket] = useState<Market>(quote?.market ?? defaultMarket);
+  const [clientId, setClientId] = useState(quote?.client_id ?? "");
+  const [title, setTitle] = useState(quote?.title ?? "");
+  const [date, setDate] = useState(quote?.date ?? today);
+  const [validUntil, setValidUntil] = useState(quote?.valid_until ?? in30days);
+  const [notes, setNotes] = useState(quote?.notes ?? "");
+  const [terms, setTerms] = useState(quote?.terms ?? "");
+  const [lines, setLines] = useState<LineItem[]>(() =>
+    quote?.lines?.length
+      ? [...quote.lines]
+          .sort((a, b) => a.position - b.position)
+          .map((l) => ({
+            id: lineIdCounter++, description: l.description, quantity: Number(l.quantity), unit: l.unit ?? "",
+            unit_price: Number(l.unit_price), vat_rate: Number(l.vat_rate), discount_pct: Number(l.discount_pct),
+          }))
+      : [{ id: lineIdCounter++, description: "", quantity: 1, unit: "j", unit_price: 0, vat_rate: defaultVatRate(quote?.market ?? defaultMarket, vatRateDefault), discount_pct: 0 }]
+  );
+  const backHref = isEdit ? `/devis/${quote!.id}` : "/devis";
 
   const filteredClients = clients.filter((c) => c.market === market || !c.market);
   const currency = market === "france" ? "EUR" : "GNF";
@@ -92,17 +103,24 @@ export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDe
     setError(null);
     startTransition(async () => {
       try {
-        await createQuoteAction({
-          client_id: clientId, market, title, date, valid_until: validUntil,
+        const payload = {
+          client_id: clientId, title, date, valid_until: validUntil,
           notes: notes || undefined, terms: terms || undefined,
           lines: lines.map((l, i) => ({
             position: i + 1, description: l.description, quantity: l.quantity,
             unit: l.unit, unit_price: l.unit_price, vat_rate: l.vat_rate, discount_pct: l.discount_pct,
           })),
-        });
-        router.push("/devis");
+        };
+        if (isEdit) {
+          await updateQuoteAction(quote!.id, payload);
+          router.push(`/devis/${quote!.id}`);
+          router.refresh();
+        } else {
+          await createQuoteAction({ ...payload, market });
+          router.push("/devis");
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Erreur lors de la création");
+        setError(err instanceof Error ? err.message : isEdit ? "Erreur lors de l'enregistrement" : "Erreur lors de la création");
       }
     });
   };
@@ -116,13 +134,13 @@ export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDe
       >
         <div className="flex items-center gap-3 min-w-0">
           <Link
-            href="/devis"
+            href={backHref}
             className="flex items-center gap-1.5 text-sm text-[var(--color-text-2)] hover:text-[var(--color-text)] transition-colors duration-[var(--dur-fast)]"
           >
             <ArrowLeft className="w-4 h-4" /> Devis
           </Link>
           <span className="text-[var(--color-text-3)]">/</span>
-          <span className="text-sm font-semibold text-[var(--color-text)] truncate">Nouveau devis</span>
+          <span className="text-sm font-semibold text-[var(--color-text)] truncate">{isEdit ? `Modifier ${quote!.number}` : "Nouveau devis"}</span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <Button
@@ -136,7 +154,7 @@ export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDe
             {showPreview ? "Masquer l'aperçu" : "Afficher l'aperçu"}
           </Button>
           <Button type="submit" form="new-devis-form" size="sm" loading={isPending}>
-            Créer le devis
+            {isEdit ? "Enregistrer" : "Créer le devis"}
           </Button>
         </div>
       </div>
@@ -163,6 +181,7 @@ export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDe
                   setLines((prev) => prev.map((l) => ({ ...l, vat_rate: defaultVatRate(newMarket, vatRateDefault) })));
                 }}
                 required
+                disabled={isEdit}
               >
                 <option value="france">🇫🇷 France</option>
                 <option value="guinee">🇬🇳 Guinée</option>
@@ -290,8 +309,8 @@ export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDe
         </AnimatePresence>
 
         <motion.div {...card(3)} className="flex gap-3 pb-6 xl:hidden">
-          <Button type="submit" loading={isPending} className="flex-1">Créer le devis</Button>
-          <Button type="button" variant="secondary" onClick={() => router.push("/devis")}>Annuler</Button>
+          <Button type="submit" loading={isPending} className="flex-1">{isEdit ? "Enregistrer" : "Créer le devis"}</Button>
+          <Button type="button" variant="secondary" onClick={() => router.push(backHref)}>Annuler</Button>
         </motion.div>
         </form>
 
@@ -311,7 +330,7 @@ export function NewDevisForm({ clients: initialClients, defaultMarket, vatRateDe
               <DocumentPreviewFrame
                 type="devis"
                 document={{
-                  number: "—",
+                  number: quote?.number ?? "—",
                   title,
                   date,
                   dateLabel: "Date du devis",

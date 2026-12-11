@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { DataTable, type Column } from "@/components/ui/data-table";
@@ -8,8 +8,10 @@ import { ViewToggle, type ViewMode } from "@/components/ui/view-toggle";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { deleteQuoteAction } from "@/lib/actions/quotes";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
-import { FileText, Calendar, Euro } from "lucide-react";
+import { FileText, Calendar, Pencil, Trash2 } from "lucide-react";
 import type { Quote, QuoteStatus } from "@/types/database";
 
 const statusConfig: Record<QuoteStatus, { label: string; variant: "default" | "info" | "success" | "danger" | "warning" | "outline" }> = {
@@ -130,6 +132,50 @@ export function DevisTable({ quotes, currency }: { quotes: Quote[]; currency: st
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const router = useRouter();
+  const [toDelete, setToDelete] = useState<Quote | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const confirmDelete = () => {
+    if (!toDelete) return;
+    setDeleteError(null);
+    startTransition(async () => {
+      try {
+        await deleteQuoteAction(toDelete.id);
+        setToDelete(null);
+        router.refresh();
+      } catch (e) {
+        setDeleteError(e instanceof Error ? e.message : "Erreur lors de la suppression");
+      }
+    });
+  };
+
+  const iconBtn = "w-7 h-7 rounded-[var(--radius-md)] flex items-center justify-center text-[var(--color-text-3)] transition-colors cursor-pointer";
+  const rowActions = (q: Quote) => (
+    <div className="inline-flex items-center gap-1">
+      {q.status === "draft" && (
+        <button
+          onClick={(e) => { e.stopPropagation(); router.push(`/devis/${q.id}/edit`); }}
+          aria-label={`Modifier le devis ${q.number}`}
+          title="Modifier"
+          className={`${iconBtn} hover:text-[var(--color-accent)] hover:bg-[var(--color-accent-dim)]`}
+        >
+          <Pencil className="w-3.5 h-3.5" />
+        </button>
+      )}
+      {!q.converted_to_invoice_id && (
+        <button
+          onClick={(e) => { e.stopPropagation(); setDeleteError(null); setToDelete(q); }}
+          aria-label={`Supprimer le devis ${q.number}`}
+          title="Supprimer"
+          className={`${iconBtn} hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-dim)]`}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
+
   const fmt = (n: number) =>
     new Intl.NumberFormat("fr-FR", { style: "currency", currency, maximumFractionDigits: 2 }).format(n);
 
@@ -169,12 +215,26 @@ export function DevisTable({ quotes, currency }: { quotes: Quote[]; currency: st
               columns={makeColumns(fmt)}
               emptyMessage="Aucun devis"
               onRowClick={(q) => router.push(`/devis/${q.id}`)}
+              actions={rowActions}
             />
           )}
           {view === "grid" && <DevisGrid quotes={filtered} fmt={fmt} onRowClick={(q) => router.push(`/devis/${q.id}`)} />}
           {view === "list" && <DevisList quotes={filtered} fmt={fmt} onRowClick={(q) => router.push(`/devis/${q.id}`)} />}
         </motion.div>
       </AnimatePresence>
+
+      <ConfirmModal
+        open={!!toDelete}
+        onCancel={() => { setToDelete(null); setDeleteError(null); }}
+        onConfirm={confirmDelete}
+        title="Supprimer ce devis ?"
+        description={toDelete
+          ? deleteError ?? `Le devis ${toDelete.number}${toDelete.title ? ` « ${toDelete.title} »` : ""} et ses lignes seront définitivement supprimés.`
+          : undefined}
+        confirmLabel="Supprimer"
+        variant="danger"
+        loading={isPending}
+      />
     </div>
   );
 }
