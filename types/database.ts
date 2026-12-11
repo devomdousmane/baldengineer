@@ -51,6 +51,7 @@ export interface Client {
   type: "individual" | "company";
   name: string;
   email: string | null;
+  email_secondary: string | null;  /* facultatif */
   phone: string | null;
   address: string | null;
   city: string | null;

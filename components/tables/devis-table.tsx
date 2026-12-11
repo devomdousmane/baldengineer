@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { deleteQuoteAction } from "@/lib/actions/quotes";
+import { isQuoteEditable } from "@/lib/quote-status";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { FileText, Calendar, Pencil, Trash2 } from "lucide-react";
 import type { Quote, QuoteStatus } from "@/types/database";
@@ -60,7 +61,9 @@ function makeColumns(fmt: (n: number) => string): Column<Quote>[] {
   ];
 }
 
-function DevisGrid({ quotes, fmt, onRowClick }: { quotes: Quote[]; fmt: (n: number) => string; onRowClick: (q: Quote) => void }) {
+type ViewProps = { quotes: Quote[]; fmt: (n: number) => string; onRowClick: (q: Quote) => void; actions: (q: Quote) => React.ReactNode };
+
+function DevisGrid({ quotes, fmt, onRowClick, actions }: ViewProps) {
   if (quotes.length === 0) return <EmptyState message="Aucun devis" />;
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -89,7 +92,10 @@ function DevisGrid({ quotes, fmt, onRowClick }: { quotes: Quote[]; fmt: (n: numb
                 <Calendar className="w-3 h-3" />
                 <span>{new Date(q.date).toLocaleDateString("fr-FR")}</span>
               </div>
-              <span className="font-semibold text-sm tabular-nums text-[var(--color-text)]">{fmt(q.total_ttc)}</span>
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-sm tabular-nums text-[var(--color-text)]">{fmt(q.total_ttc)}</span>
+                {actions(q)}
+              </div>
             </div>
           </motion.div>
         );
@@ -98,7 +104,7 @@ function DevisGrid({ quotes, fmt, onRowClick }: { quotes: Quote[]; fmt: (n: numb
   );
 }
 
-function DevisList({ quotes, fmt, onRowClick }: { quotes: Quote[]; fmt: (n: number) => string; onRowClick: (q: Quote) => void }) {
+function DevisList({ quotes, fmt, onRowClick, actions }: ViewProps) {
   if (quotes.length === 0) return <EmptyState message="Aucun devis" />;
   return (
     <div className="space-y-1.5">
@@ -120,6 +126,7 @@ function DevisList({ quotes, fmt, onRowClick }: { quotes: Quote[]; fmt: (n: numb
             </div>
             <span className="font-semibold text-sm tabular-nums text-[var(--color-text)] shrink-0">{fmt(q.total_ttc)}</span>
             <Badge variant={cfg.variant}>{cfg.label}</Badge>
+            <div className="w-16 flex justify-end shrink-0">{actions(q)}</div>
           </motion.div>
         );
       })}
@@ -153,7 +160,7 @@ export function DevisTable({ quotes, currency }: { quotes: Quote[]; currency: st
   const iconBtn = "w-7 h-7 rounded-[var(--radius-md)] flex items-center justify-center text-[var(--color-text-3)] transition-colors cursor-pointer";
   const rowActions = (q: Quote) => (
     <div className="inline-flex items-center gap-1">
-      {q.status === "draft" && (
+      {isQuoteEditable(q.status) && (
         <button
           onClick={(e) => { e.stopPropagation(); router.push(`/devis/${q.id}/edit`); }}
           aria-label={`Modifier le devis ${q.number}`}
@@ -218,8 +225,8 @@ export function DevisTable({ quotes, currency }: { quotes: Quote[]; currency: st
               actions={rowActions}
             />
           )}
-          {view === "grid" && <DevisGrid quotes={filtered} fmt={fmt} onRowClick={(q) => router.push(`/devis/${q.id}`)} />}
-          {view === "list" && <DevisList quotes={filtered} fmt={fmt} onRowClick={(q) => router.push(`/devis/${q.id}`)} />}
+          {view === "grid" && <DevisGrid quotes={filtered} fmt={fmt} onRowClick={(q) => router.push(`/devis/${q.id}`)} actions={rowActions} />}
+          {view === "list" && <DevisList quotes={filtered} fmt={fmt} onRowClick={(q) => router.push(`/devis/${q.id}`)} actions={rowActions} />}
         </motion.div>
       </AnimatePresence>
 

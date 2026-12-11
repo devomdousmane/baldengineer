@@ -9,7 +9,7 @@ type ClientInsert = Pick<Client,
   "name" | "market" | "type" | "email" | "phone" |
   "address" | "city" | "zip" | "country" |
   "siren" | "nif" | "vat_number" | "notes"
->;
+> & Partial<Pick<Client, "email_secondary">>;
 
 export async function getClients(market?: Market): Promise<Client[]> {
   const supabase = await createSupabase();

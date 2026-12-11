@@ -50,6 +50,7 @@ export function QuickAddClientDialog({ open, onClose, market, onCreated }: Props
         market,
         country: market === "france" ? "France" : "Guinée",
         email: email.trim() || null,
+        email_secondary: null,
         phone: phone.trim() || null,
         address: null, city: null, zip: null,
         siren: null, nif: null, vat_number: null, notes: null,
@@ -57,7 +58,7 @@ export function QuickAddClientDialog({ open, onClose, market, onCreated }: Props
       onCreated({
         id, name: name.trim(), type, market,
         country: market === "france" ? "France" : "Guinée",
-        email: email.trim() || null, phone: phone.trim() || null,
+        email: email.trim() || null, email_secondary: null, phone: phone.trim() || null,
         address: null, city: null, zip: null, siren: null, nif: null, vat_number: null, notes: null,
         is_active: true, user_id: "", created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
       });

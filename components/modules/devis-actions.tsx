@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { EmailDialog } from "@/components/modules/email-dialog";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { isQuoteEditable } from "@/lib/quote-status";
 import { updateQuoteStatusAction, convertQuoteToInvoiceAction, deleteQuoteAction } from "@/lib/actions/quotes";
 import { Send, CheckCircle, XCircle, Clock, FileText, Mail, RefreshCw, Pencil, Trash2 } from "lucide-react";
 import type { Quote } from "@/types/database";
@@ -68,8 +69,8 @@ export function DevisActions({ quote, canConvert }: DevisActionsProps) {
 
       <div className="flex items-center gap-2 flex-wrap">
 
-        {/* Edit (drafts only) */}
-        {s === "draft" && (
+        {/* Edit (drafts and refused quotes) */}
+        {isQuoteEditable(s) && (
           <Button size="sm" variant="outline" iconLeft={<Pencil className="w-3.5 h-3.5" />}
             onClick={() => router.push(`/devis/${quote.id}/edit`)}>
             Modifier

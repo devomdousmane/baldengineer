@@ -23,7 +23,15 @@ const columns: Column<Client>[] = [
     key: "name", label: "Nom", sortable: true,
     render: (v) => <span className="font-medium text-[var(--color-text)]">{String(v)}</span>,
   },
-  { key: "email", label: "Email", sortable: true },
+  {
+    key: "email", label: "Email", sortable: true,
+    render: (v, row) => (
+      <span className="inline-flex flex-col leading-tight">
+        <span>{v ? String(v) : "—"}</span>
+        {row.email_secondary && <span className="text-xs text-[var(--color-text-3)]">{row.email_secondary}</span>}
+      </span>
+    ),
+  },
   { key: "phone", label: "Téléphone" },
   {
     key: "type", label: "Type",
@@ -82,6 +90,12 @@ function ClientGrid({ clients, onOpen }: { clients: Client[]; onOpen: (c: Client
               <div className="flex items-center gap-1.5 text-xs text-[var(--color-text-2)]">
                 <Mail className="w-3 h-3 shrink-0" />
                 <span className="truncate">{c.email}</span>
+              </div>
+            )}
+            {c.email_secondary && (
+              <div className="flex items-center gap-1.5 text-xs text-[var(--color-text-2)]">
+                <Mail className="w-3 h-3 shrink-0" />
+                <span className="truncate">{c.email_secondary}</span>
               </div>
             )}
             {c.phone && (
@@ -150,7 +164,7 @@ export function ClientsTable({ clients }: { clients: Client[] }) {
       if (type && c.type !== type) return false;
       if (debouncedSearch.trim()) {
         const q = debouncedSearch.toLowerCase();
-        const hay = `${c.name} ${c.email ?? ""} ${c.city ?? ""} ${c.siren ?? ""} ${c.nif ?? ""}`.toLowerCase();
+        const hay = `${c.name} ${c.email ?? ""} ${c.email_secondary ?? ""} ${c.city ?? ""} ${c.siren ?? ""} ${c.nif ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

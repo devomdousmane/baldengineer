@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient as createSupabase } from "@/lib/supabase/server";
 import { auditLog } from "@/lib/audit";
 import { getWorkspaceUserId } from "@/lib/workspace";
+import { EDITABLE_QUOTE_STATUSES, isQuoteEditable } from "@/lib/quote-status";
 import type { Quote, QuoteLine, QuoteStatus, Market } from "@/types/database";
 
 type LineInput = Pick<QuoteLine,
@@ -150,9 +151,10 @@ export async function createQuoteAction(payload: QuoteInput): Promise<{ id: stri
   return { id: quote.id };
 }
 
-/* Modification d'un devis — réservée aux brouillons : un devis envoyé au client
-   ne doit plus changer sous ses yeux. Le numéro est conservé ; le marché aussi
-   (il porte la devise et la séquence de numérotation). */
+/* Modification d'un devis — réservée aux brouillons et aux devis refusés : un devis
+   envoyé (en attente de réponse) ne doit plus changer sous les yeux du client.
+   Un devis refusé que l'on retravaille repasse en brouillon, prêt à être renvoyé.
+   Le numéro est conservé ; le marché aussi (il porte la devise et la numérotation). */
 export async function updateQuoteAction(id: string, payload: Omit<QuoteInput, "market">): Promise<{ id: string }> {
   const supabase = await createSupabase();
   const { data: auth } = await supabase.auth.getUser();
@@ -161,7 +163,7 @@ export async function updateQuoteAction(id: string, payload: Omit<QuoteInput, "m
   const { data: existing, error: findErr } = await supabase
     .from("quotes").select("id, status").eq("id", id).single();
   if (findErr || !existing) throw new Error("Devis introuvable");
-  if (existing.status !== "draft") throw new Error("Seuls les devis en brouillon peuvent être modifiés");
+  if (!isQuoteEditable(existing.status)) throw new Error("Seuls les devis en brouillon ou refusés peuvent être modifiés");
 
   const totals = calcTotals(payload.lines);
   const { data: updated, error: uErr } = await supabase
@@ -174,9 +176,11 @@ export async function updateQuoteAction(id: string, payload: Omit<QuoteInput, "m
       notes: payload.notes ?? null,
       terms: payload.terms ?? null,
       ...totals,
+      status: "draft",
+      refused_at: null,
     })
     .eq("id", id)
-    .eq("status", "draft")
+    .in("status", EDITABLE_QUOTE_STATUSES)
     .select("id");
   if (uErr) throw new Error(uErr.message);
   if (!updated?.length) throw new Error("La modification n'a pas été enregistrée");

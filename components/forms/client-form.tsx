@@ -21,7 +21,7 @@ const card = (i: number) => ({
 
 /* ── Live client card preview ── */
 function ClientPreview({ form }: { form: {
-  name: string; type: string; market: string; email: string; phone: string;
+  name: string; type: string; market: string; email: string; email_secondary: string; phone: string;
   address: string; city: string; zip: string; country: string;
   siren: string; nif: string; vat_number: string; notes: string;
 } }) {
@@ -86,12 +86,18 @@ function ClientPreview({ form }: { form: {
           </div>
 
           {/* Contact */}
-          {(form.email || form.phone) && (
+          {(form.email || form.email_secondary || form.phone) && (
             <div style={{ display: "grid", gap: 5, marginBottom: 10 }}>
               {form.email && (
                 <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                   <Mail size={11} color="#94A3B8" />
                   <span style={{ fontSize: 11, color: "#475569" }}>{form.email}</span>
+                </div>
+              )}
+              {form.email_secondary && (
+                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                  <Mail size={11} color="#94A3B8" />
+                  <span style={{ fontSize: 11, color: "#475569" }}>{form.email_secondary}</span>
                 </div>
               )}
               {form.phone && (
@@ -175,6 +181,7 @@ export function ClientForm({ client }: Props) {
     type: (client?.type ?? "company") as "company" | "individual",
     market: (client?.market ?? "france") as Market,
     email: client?.email ?? "",
+    email_secondary: client?.email_secondary ?? "",
     phone: client?.phone ?? "",
     address: client?.address ?? "",
     city: client?.city ?? "",
@@ -197,7 +204,8 @@ export function ClientForm({ client }: Props) {
       try {
         const payload = {
           name: form.name, type: form.type, market: form.market,
-          email: form.email || null, phone: form.phone || null,
+          email: form.email || null, email_secondary: form.email_secondary.trim() || null,
+          phone: form.phone || null,
           address: form.address || null, city: form.city || null,
           zip: form.zip || null, country: form.country || "France",
           siren: form.market === "france" ? (form.siren || null) : null,
@@ -303,6 +311,7 @@ export function ClientForm({ client }: Props) {
                   />
                   <div className="grid grid-cols-2 gap-4">
                     <Input label="Email" type="email" value={form.email} onChange={set("email")} placeholder="contact@entreprise.fr" autoComplete="email" />
+                    <Input label="Email secondaire (facultatif)" type="email" value={form.email_secondary} onChange={set("email_secondary")} placeholder="compta@entreprise.fr" />
                     <Input label="Téléphone" type="tel" value={form.phone} onChange={set("phone")} placeholder="06 XX XX XX XX" autoComplete="tel" />
                   </div>
                 </div>
